@@ -1,6 +1,8 @@
 require('dotenv').config();
 const express = require('express');
-const cors = require('cors');
+const cors    = require('cors');
+const fs      = require('fs');
+const path    = require('path');
 
 const app = express();
 app.use(cors({ origin: '*' }));
@@ -10,60 +12,141 @@ const BOT_TOKEN       = process.env.BOT_TOKEN;
 const CHAT_ID         = process.env.CHAT_ID;
 const CRICKET_API_KEY = process.env.CRICKET_API_KEY;
 
-if (!BOT_TOKEN || !CHAT_ID || !CRICKET_API_KEY) {
-  console.error('❌  Missing BOT_TOKEN, CHAT_ID or CRICKET_API_KEY in .env');
+if (!BOT_TOKEN || !CRICKET_API_KEY) {
+  console.error('❌  Missing BOT_TOKEN or CRICKET_API_KEY in .env');
   process.exit(1);
 }
 
-// Track what alerts have already been sent (so we don't send duplicates)
-const sentAlerts = new Set();
+// ─── Subscribers file ─────────────────────────────────────────────────────────
+const SUBS_FILE = path.join(__dirname, 'subscribers.json');
 
-// ─── Telegram ────────────────────────────────────────────────────────────────
-async function sendTelegram(text) {
+function loadSubscribers() {
   try {
-    const res = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`, {
+    if (fs.existsSync(SUBS_FILE)) return JSON.parse(fs.readFileSync(SUBS_FILE, 'utf8'));
+  } catch {}
+  return [];
+}
+
+function saveSubscribers(subs) {
+  fs.writeFileSync(SUBS_FILE, JSON.stringify(subs, null, 2));
+}
+
+function addSubscriber(chatId, name) {
+  const subs = loadSubscribers();
+  if (!subs.find(s => s.chatId === chatId)) {
+    subs.push({ chatId, name, joinedAt: new Date().toISOString() });
+    saveSubscribers(subs);
+    console.log(`✅  New subscriber: ${name} (${chatId})`);
+    return true;
+  }
+  return false;
+}
+
+function removeSubscriber(chatId) {
+  const subs = loadSubscribers().filter(s => s.chatId !== chatId);
+  saveSubscribers(subs);
+  console.log(`❌  Unsubscribed: ${chatId}`);
+}
+
+// ─── Telegram ─────────────────────────────────────────────────────────────────
+async function sendToChat(chatId, text) {
+  try {
+    const res  = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: CHAT_ID, text, parse_mode: 'HTML' }),
+      body: JSON.stringify({ chat_id: chatId, text, parse_mode: 'HTML' }),
     });
     const data = await res.json();
-    if (data.ok) console.log('✅  Telegram sent:', text.slice(0, 60));
-    else console.error('❌  Telegram error:', data.description);
     return data.ok;
-  } catch (err) {
-    console.error('❌  Telegram fetch error:', err.message);
-    return false;
+  } catch { return false; }
+}
+
+async function broadcast(text) {
+  const subs     = loadSubscribers();
+  const ownerSub = CHAT_ID ? [{ chatId: CHAT_ID }] : [];
+  const allSubs  = [...ownerSub, ...subs];
+  const unique   = [...new Map(allSubs.map(s => [s.chatId, s])).values()];
+  console.log(`📢  Broadcasting to ${unique.length} subscriber(s)...`);
+  for (const sub of unique) {
+    const ok = await sendToChat(sub.chatId, text);
+    if (!ok) console.log(`⚠️  Failed to send to ${sub.chatId}`);
   }
 }
 
-// ─── Cricket API ─────────────────────────────────────────────────────────────
+// ─── Webhook (handles /start /stop /status) ───────────────────────────────────
+app.post('/webhook', async (req, res) => {
+  const body    = req.body;
+  const message = body.message || body.channel_post;
+  if (!message) return res.sendStatus(200);
+
+  const chatId   = String(message.chat.id);
+  const chatName = message.chat.title || message.chat.first_name || 'Unknown';
+  const text     = (message.text || '').trim().toLowerCase();
+
+  if (text === '/start' || text.startsWith('/start@')) {
+    const isNew = addSubscriber(chatId, chatName);
+    if (isNew) {
+      await sendToChat(chatId,
+        `💜 <b>Welcome to KKR Alert Bot!</b>\n\n` +
+        `You are now subscribed to KKR match alerts!\n\n` +
+        `You will receive:\n` +
+        `🪙 Toss alerts\n` +
+        `📋 Playing 11 announcements\n` +
+        `📊 Live score updates every 5 mins\n` +
+        `🚨 Match start notifications\n` +
+        `📋 Innings summaries\n\n` +
+        `Send /stop anytime to unsubscribe.\n\n` +
+        `<i>Korbo Lorbo Jeetbo Re! 🏏💜</i>`
+      );
+    } else {
+      await sendToChat(chatId, `✅ Already subscribed! Send /stop to unsubscribe.`);
+    }
+  }
+
+  if (text === '/stop' || text.startsWith('/stop@')) {
+    removeSubscriber(chatId);
+    await sendToChat(chatId, `👋 Unsubscribed from KKR alerts. Send /start to subscribe again.`);
+  }
+
+  if (text === '/status' || text.startsWith('/status@')) {
+    const subs = loadSubscribers();
+    await sendToChat(chatId, `📊 <b>KKR Alert Bot</b>\n\nSubscribers: <b>${subs.length}</b>\nBot is active and monitoring! 🏏`);
+  }
+
+  res.sendStatus(200);
+});
+
+async function setWebhook(url) {
+  const res  = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/setWebhook`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url: `${url}/webhook` }),
+  });
+  const data = await res.json();
+  if (data.ok) console.log(`✅  Webhook set to ${url}/webhook`);
+  else console.error('❌  Webhook error:', data.description);
+}
+
+// ─── Cricket API ──────────────────────────────────────────────────────────────
 async function fetchCurrentMatches() {
   try {
     const res  = await fetch(`https://api.cricapi.com/v1/currentMatches?apikey=${CRICKET_API_KEY}&offset=0`);
     const data = await res.json();
-    if (data.status !== 'success') {
-      console.log('⚠️  Cricket API:', data.status);
-      return [];
-    }
+    if (data.status !== 'success') { console.log('⚠️  Cricket API:', data.status); return []; }
     return data.data || [];
-  } catch (err) {
-    console.error('❌  Cricket API error:', err.message);
-    return [];
-  }
+  } catch (err) { console.error('❌  Cricket API error:', err.message); return []; }
 }
 
-// ─── Check if a match involves KKR ───────────────────────────────────────────
 function isKKRMatch(match) {
-  const name = (match.name || '').toLowerCase();
+  const name  = (match.name  || '').toLowerCase();
   const teams = (match.teams || []).map(t => t.toLowerCase());
   return name.includes('kolkata') || name.includes('kkr') ||
          teams.some(t => t.includes('kolkata') || t.includes('kkr'));
 }
 
-// ─── Track innings state for summary detection ────────────────────────────────
-const inningsState = {}; // matchId -> { lastInnings, lastScore }
+const sentAlerts   = new Set();
+const inningsState = {};
 
-// ─── Main polling logic ───────────────────────────────────────────────────────
 async function checkKKRMatches() {
   console.log(`🔍  Polling cricket API... [${new Date().toLocaleTimeString()}]`);
   const matches = await fetchCurrentMatches();
@@ -73,101 +156,79 @@ async function checkKKRMatches() {
     if (!isKKRMatch(match)) continue;
 
     const matchId    = match.id;
-    const matchName  = match.name || 'KKR Match';
+    const matchName  = match.name  || 'KKR Match';
     const venue      = match.venue || 'TBA';
     const status     = (match.status || '').toLowerCase();
     const tossWinner = match.tossWinner || '';
     const tossChoice = match.tossChoice || '';
     const score      = match.score || [];
 
-    console.log(`🏏  Found KKR match: ${matchName} | Status: ${status}`);
+    console.log(`🏏  KKR match: ${matchName} | ${status}`);
 
-    // 1. Toss alert
+    // 1. Toss
     if (tossWinner && !sentAlerts.has(`${matchId}-toss`)) {
       sentAlerts.add(`${matchId}-toss`);
       const choice = tossChoice ? ` and elected to <b>${tossChoice.toUpperCase()}</b>` : '';
-      await sendTelegram(
-        `🪙 <b>TOSS — ${matchName}</b>\n\n<b>${tossWinner}</b> won the toss${choice}!\n📍 ${venue}`
-      );
+      await broadcast(`🪙 <b>TOSS — ${matchName}</b>\n\n<b>${tossWinner}</b> won the toss${choice}!\n📍 ${venue}`);
     }
 
-    // 2. Playing 11 alert
+    // 2. Playing 11
     const squad = match.players || match.squads || null;
     if (squad && !sentAlerts.has(`${matchId}-lineup`)) {
       sentAlerts.add(`${matchId}-lineup`);
       let kkrPlayers = [];
       if (Array.isArray(squad)) {
         const kkrSquad = squad.find(s => {
-          const name = (s.name || s.team || '').toLowerCase();
-          return name.includes('kolkata') || name.includes('kkr');
+          const n = (s.name || s.team || '').toLowerCase();
+          return n.includes('kolkata') || n.includes('kkr');
         });
         if (kkrSquad) kkrPlayers = kkrSquad.players || kkrSquad.squad || [];
       }
       const lineupText = kkrPlayers.length
         ? kkrPlayers.slice(0, 11).map((p, i) => `${i + 1}. ${p.name || p}`).join('\n')
         : 'Lineup not yet available';
-      await sendTelegram(
-        `📋 <b>KKR PLAYING 11 — ${matchName}</b>\n\n${lineupText}\n\n📍 ${venue}`
-      );
+      await broadcast(`📋 <b>KKR PLAYING 11 — ${matchName}</b>\n\n${lineupText}\n\n📍 ${venue}`);
     }
 
-    // 3. Match started alert
-    const isLive = status.includes('live') || status.includes('progress') || status.includes('in progress');
+    // 3. Match started
+    const isLive = status.includes('live') || status.includes('progress');
     if (isLive && !sentAlerts.has(`${matchId}-started`)) {
       sentAlerts.add(`${matchId}-started`);
-      await sendTelegram(
-        `🚨 <b>MATCH LIVE — ${matchName}</b>\n\nKKR are playing RIGHT NOW!\n📍 ${venue}\n\n<i>Korbo Lorbo Jeetbo Re! 🏏💜</i>`
-      );
+      await broadcast(`🚨 <b>MATCH LIVE — ${matchName}</b>\n\nKKR are playing RIGHT NOW!\n📍 ${venue}\n\n<i>Korbo Lorbo Jeetbo Re! 🏏💜</i>`);
     }
 
-    // 4. Live score update every poll
+    // 4. Live score every poll
     if (isLive && score.length) {
-      const scoreLines = score.map(s =>
-        `🏏 <b>${s.inning}</b>\n${s.r}/${s.w} (${s.o} overs)`
-      ).join('\n\n');
-      await sendTelegram(
-        `📊 <b>LIVE SCORE — ${matchName}</b>\n\n${scoreLines}\n\n📍 ${venue}`
-      );
+      const scoreLines = score.map(s => `🏏 <b>${s.inning}</b>\n${s.r}/${s.w} (${s.o} overs)`).join('\n\n');
+      await broadcast(`📊 <b>LIVE SCORE — ${matchName}</b>\n\n${scoreLines}\n\n📍 ${venue}`);
     }
 
-    // 5. Innings summary — detect when innings changes
+    // 5. Innings summary
     if (!inningsState[matchId]) inningsState[matchId] = { lastInningsCount: 0 };
-    const currentInningsCount = score.length;
-    const prevInningsCount    = inningsState[matchId].lastInningsCount;
-
-    if (currentInningsCount > prevInningsCount && prevInningsCount > 0) {
-      // An innings just ended — summarise the completed innings
-      const completedInnings = score[prevInningsCount - 1];
-      if (completedInnings) {
-        await sendTelegram(
-          `📋 <b>INNINGS SUMMARY</b>\n\n<b>${completedInnings.inning}</b>\n` +
-          `Runs: <b>${completedInnings.r}</b>\n` +
-          `Wickets: <b>${completedInnings.w}</b>\n` +
-          `Overs: <b>${completedInnings.o}</b>\n\n` +
-          `📍 ${venue}`
+    const curr = score.length;
+    const prev = inningsState[matchId].lastInningsCount;
+    if (curr > prev && prev > 0) {
+      const completed = score[prev - 1];
+      if (completed) {
+        await broadcast(
+          `📋 <b>INNINGS SUMMARY</b>\n\n<b>${completed.inning}</b>\n` +
+          `Runs: <b>${completed.r}</b>\nWickets: <b>${completed.w}</b>\nOvers: <b>${completed.o}</b>\n\n📍 ${venue}`
         );
       }
     }
-    inningsState[matchId].lastInningsCount = currentInningsCount;
+    inningsState[matchId].lastInningsCount = curr;
   }
 }
 
 // ─── Smart polling ────────────────────────────────────────────────────────────
-// KKR IPL 2026 match dates with type: 'evening' or 'afternoon'
 const KKR_MATCH_DATES = [
-  { date: '2026-03-29', type: 'evening'   },  // KKR vs MI
-  { date: '2026-04-02', type: 'evening'   },  // KKR vs SRH
-  { date: '2026-04-06', type: 'evening'   },  // KKR vs PBKS
-  { date: '2026-04-09', type: 'evening'   },  // KKR vs LSG
-  // Add Phase 2 matches here once announced, e.g:
-  // { date: '2026-04-20', type: 'afternoon' },
+  { date: '2026-03-29', type: 'evening'   },
+  { date: '2026-04-02', type: 'evening'   },
+  { date: '2026-04-06', type: 'evening'   },
+  { date: '2026-04-09', type: 'evening'   },
 ];
 
-// IST hour (0-23) from UTC
-function getISTHour() {
-  const now = new Date();
-  return (now.getUTCHours() + 5.5) % 24;
-}
+function getISTHour() { return (new Date().getUTCHours() + 5.5) % 24; }
 
 function getTodayMatch() {
   const today = new Date().toISOString().slice(0, 10);
@@ -176,66 +237,38 @@ function getTodayMatch() {
 
 function isActivePollingWindow(matchType) {
   const hour = getISTHour();
-  if (matchType === 'evening') {
-    // Poll 6:30 PM (18.5) to 12:30 AM (24.5 → wraps, so check < 0.5 too)
-    return hour >= 18.5 || hour < 0.5;
-  }
-  if (matchType === 'afternoon') {
-    // Poll 2:30 PM (14.5) to 8:00 PM (20)
-    return hour >= 14.5 && hour < 20;
-  }
+  if (matchType === 'evening')   return hour >= 18.5 || hour < 0.5;
+  if (matchType === 'afternoon') return hour >= 14.5 && hour < 20;
   return false;
 }
 
 function scheduleNextPoll() {
   const todayMatch = getTodayMatch();
   let interval, label;
-
   if (todayMatch && isActivePollingWindow(todayMatch.type)) {
-    // Active match window — poll every 5 mins
-    // Evening:   6:30 PM–12:30 AM = 6 hrs = 72 calls max
-    // Afternoon: 2:30 PM–8:00 PM  = 5.5 hrs = 66 calls max
-    interval = 5 * 60 * 1000;
-    label    = `5 minutes (${todayMatch.type} match window active 🏏)`;
+    interval = 5  * 60 * 1000; label = `5 minutes (${todayMatch.type} match window 🏏)`;
   } else if (todayMatch) {
-    // Match day but outside the active window — poll every hour
-    interval = 60 * 60 * 1000;
-    label    = '60 minutes (match day, outside active window)';
+    interval = 60 * 60 * 1000; label = '60 minutes (match day, outside window)';
   } else {
-    // No match today — poll every 6 hours
-    interval = 6 * 60 * 60 * 1000;
-    label    = '6 hours (no match today)';
+    interval = 6  * 60 * 60 * 1000; label = '6 hours (no match today)';
   }
-
   console.log(`⏱️  Next poll in ${label}`);
-  setTimeout(async () => {
-    await checkKKRMatches();
-    scheduleNextPoll();
-  }, interval);
+  setTimeout(async () => { await checkKKRMatches(); scheduleNextPoll(); }, interval);
 }
-
-checkKKRMatches().then(scheduleNextPoll);
 
 // ─── Routes ───────────────────────────────────────────────────────────────────
 app.get('/status', (req, res) => {
-  res.json({ ok: true, message: 'KKR Alert server is running 🏏', alertsSent: [...sentAlerts] });
+  const subs = loadSubscribers();
+  res.json({ ok: true, message: 'KKR Alert Bot running 🏏', subscribers: subs.length });
 });
 
-app.post('/send-alert', async (req, res) => {
-  const { type, matchName, venue } = req.body;
-  const messages = {
-    toss:   `🪙 <b>TOSS ALERT — ${matchName}</b>\n\nKKR won the toss and elected to BAT!\n📍 ${venue}`,
-    lineup: `📋 <b>KKR PLAYING 11 — ${matchName}</b>\n\nLineup will appear here when announced.\n📍 ${venue}`,
-    match:  `🚨 <b>MATCH STARTED — ${matchName}</b>\n\nKKR are LIVE now!\n📍 ${venue}\n\n<i>Korbo Lorbo Jeetbo Re! 🏏💜</i>`,
-  };
-  const text = messages[type];
-  if (!text) return res.status(400).json({ ok: false, error: 'Unknown alert type' });
-  const ok = await sendTelegram(text);
-  res.json({ ok });
-});
-
+// ─── Start ────────────────────────────────────────────────────────────────────
 const PORT = process.env.PORT || 3001;
-app.listen(PORT, () => {
-  console.log(`🚀  KKR Alert server running on http://localhost:${PORT}`);
-  console.log(`📡  Auto-polling cricket API every 60 seconds for KKR matches`);
+app.listen(PORT, async () => {
+  console.log(`🚀  KKR Alert Bot running on port ${PORT}`);
+  const railwayUrl = process.env.RAILWAY_PUBLIC_DOMAIN
+    ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : null;
+  if (railwayUrl) await setWebhook(railwayUrl);
+  else console.log('⚠️  RAILWAY_PUBLIC_DOMAIN not set — add it to Railway variables.');
+  checkKKRMatches().then(scheduleNextPoll);
 });
