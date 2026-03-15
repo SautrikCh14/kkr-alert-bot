@@ -17,20 +17,44 @@ if (!BOT_TOKEN || !CRICKET_API_KEY) {
   process.exit(1);
 }
 
-// ─── Subscribers file ─────────────────────────────────────────────────────────
-const SUBS_FILE = path.join(__dirname, 'subscribers.json');
+// ─── KKR Data ─────────────────────────────────────────────────────────────────
+const KKR_MATCH_DATES = [
+  { date: '2026-03-29', type: 'evening',   opponent: 'Mumbai Indians',       venue: 'Wankhede Stadium, Mumbai' },
+  { date: '2026-04-02', type: 'evening',   opponent: 'Sunrisers Hyderabad',  venue: 'Eden Gardens, Kolkata' },
+  { date: '2026-04-06', type: 'evening',   opponent: 'Punjab Kings',         venue: 'Eden Gardens, Kolkata' },
+  { date: '2026-04-09', type: 'evening',   opponent: 'Lucknow Super Giants', venue: 'Eden Gardens, Kolkata' },
+];
 
+const KKR_SQUAD = {
+  batting:    ['Ajinkya Rahane (c)', 'Rinku Singh', 'Manish Pandey', 'Rahul Tripathi', 'Angkrish Raghuvanshi', 'Rachin Ravindra', 'Rovman Powell', 'Cameron Green'],
+  bowling:    ['Varun Chakravarthy', 'Sunil Narine', 'Matheesha Pathirana', 'Harshit Rana', 'Akash Deep', 'Kartik Tyagi', 'Umran Malik', 'Prashant Solanki'],
+  allrounder: ['Ramandeep Singh', 'Anukul Roy', 'Tejasvi Singh'],
+  keeper:     ['Tim Seifert (wk)', 'Finn Allen'],
+};
+
+const CHANTS = [
+  'Korbo Lorbo Jeetbo Re! 💜🏏',
+  'KKR Hai Taiyaar 💜',
+  'KKR forever, purple pride! 💜',
+  'Eden roars, KKR scores! 🏏',
+  'Shah Rukh ka team, cricket ka dream! ⭐💜',
+  'KKR KKR KKR! 💜🔥',
+];
+
+// ─── In-memory state ──────────────────────────────────────────────────────────
+let lastScore      = null;
+let lastScoreTime  = null;
+const sentAlerts   = new Set();
+const inningsState = {};
+const reminders    = {}; // chatId -> timeoutId
+
+// ─── Subscribers ──────────────────────────────────────────────────────────────
+const SUBS_FILE = path.join(__dirname, 'subscribers.json');
 function loadSubscribers() {
-  try {
-    if (fs.existsSync(SUBS_FILE)) return JSON.parse(fs.readFileSync(SUBS_FILE, 'utf8'));
-  } catch {}
+  try { if (fs.existsSync(SUBS_FILE)) return JSON.parse(fs.readFileSync(SUBS_FILE, 'utf8')); } catch {}
   return [];
 }
-
-function saveSubscribers(subs) {
-  fs.writeFileSync(SUBS_FILE, JSON.stringify(subs, null, 2));
-}
-
+function saveSubscribers(subs) { fs.writeFileSync(SUBS_FILE, JSON.stringify(subs, null, 2)); }
 function addSubscriber(chatId, name) {
   const subs = loadSubscribers();
   if (!subs.find(s => s.chatId === chatId)) {
@@ -41,14 +65,12 @@ function addSubscriber(chatId, name) {
   }
   return false;
 }
-
 function removeSubscriber(chatId) {
-  const subs = loadSubscribers().filter(s => s.chatId !== chatId);
-  saveSubscribers(subs);
+  saveSubscribers(loadSubscribers().filter(s => s.chatId !== chatId));
   console.log(`❌  Unsubscribed: ${chatId}`);
 }
 
-// ─── Telegram ─────────────────────────────────────────────────────────────────
+// ─── Telegram helpers ─────────────────────────────────────────────────────────
 async function sendToChat(chatId, text) {
   try {
     const res  = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`, {
@@ -61,11 +83,22 @@ async function sendToChat(chatId, text) {
   } catch { return false; }
 }
 
+async function sendPoll(chatId, question, options) {
+  try {
+    const res  = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendPoll`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: chatId, question, options, is_anonymous: false, open_period: 86400 }),
+    });
+    const data = await res.json();
+    return data.ok;
+  } catch { return false; }
+}
+
 async function broadcast(text) {
-  const subs     = loadSubscribers();
-  const ownerSub = CHAT_ID ? [{ chatId: CHAT_ID }] : [];
-  const allSubs  = [...ownerSub, ...subs];
-  const unique   = [...new Map(allSubs.map(s => [s.chatId, s])).values()];
+  const subs    = loadSubscribers();
+  const owner   = CHAT_ID ? [{ chatId: CHAT_ID }] : [];
+  const unique  = [...new Map([...owner, ...subs].map(s => [s.chatId, s])).values()];
   console.log(`📢  Broadcasting to ${unique.length} subscriber(s)...`);
   for (const sub of unique) {
     const ok = await sendToChat(sub.chatId, text);
@@ -73,7 +106,43 @@ async function broadcast(text) {
   }
 }
 
-// ─── Webhook (handles /start /stop /status) ───────────────────────────────────
+// ─── Helper: get next match ───────────────────────────────────────────────────
+function getNextMatch() {
+  const today = new Date().toISOString().slice(0, 10);
+  return KKR_MATCH_DATES.find(m => m.date >= today) || null;
+}
+
+function getTodayMatch() {
+  const today = new Date().toISOString().slice(0, 10);
+  return KKR_MATCH_DATES.find(m => m.date === today) || null;
+}
+
+function daysUntil(dateStr) {
+  const diff = new Date(dateStr) - new Date(new Date().toISOString().slice(0, 10));
+  return Math.ceil(diff / (1000 * 60 * 60 * 24));
+}
+
+// ─── Set reminder ─────────────────────────────────────────────────────────────
+function scheduleReminder(chatId, match) {
+  // Fire 1 hour before match (evening = 6:30 PM IST, afternoon = 2:30 PM IST)
+  const matchHour    = match.type === 'evening' ? 18.5 : 14.5; // IST
+  const matchUTCHour = matchHour - 5.5;
+  const matchDate    = new Date(`${match.date}T${String(Math.floor(matchUTCHour)).padStart(2,'0')}:${matchUTCHour % 1 === 0.5 ? '30' : '00'}:00Z`);
+  const reminderTime = new Date(matchDate.getTime() - 60 * 60 * 1000); // 1 hour before
+  const msUntil      = reminderTime - Date.now();
+
+  if (msUntil <= 0) return false; // already passed
+
+  if (reminders[chatId]) clearTimeout(reminders[chatId]);
+  reminders[chatId] = setTimeout(async () => {
+    await sendToChat(chatId,
+      `⏰ <b>MATCH REMINDER!</b>\n\nKKR vs ${match.opponent} starts in <b>1 hour!</b>\n🏟 ${match.venue}\n\n<i>Korbo Lorbo Jeetbo Re! 💜🏏</i>`
+    );
+  }, msUntil);
+  return true;
+}
+
+// ─── Webhook ──────────────────────────────────────────────────────────────────
 app.post('/webhook', async (req, res) => {
   const body    = req.body;
   const message = body.message || body.channel_post;
@@ -81,36 +150,155 @@ app.post('/webhook', async (req, res) => {
 
   const chatId   = String(message.chat.id);
   const chatName = message.chat.title || message.chat.first_name || 'Unknown';
-  const text     = (message.text || '').trim().toLowerCase();
+  const text     = (message.text || '').trim().toLowerCase().split('@')[0];
 
-  if (text === '/start' || text.startsWith('/start@')) {
+  // /start
+  if (text === '/start') {
     const isNew = addSubscriber(chatId, chatName);
     if (isNew) {
       await sendToChat(chatId,
         `💜 <b>Welcome to KKR Alert Bot!</b>\n\n` +
-        `You are now subscribed to KKR match alerts!\n\n` +
-        `You will receive:\n` +
-        `🪙 Toss alerts\n` +
-        `📋 Playing 11 announcements\n` +
-        `📊 Live score updates every 5 mins\n` +
-        `🚨 Match start notifications\n` +
-        `📋 Innings summaries\n\n` +
-        `Send /stop anytime to unsubscribe.\n\n` +
-        `<i>Korbo Lorbo Jeetbo Re! 🏏💜</i>`
+        `You are now subscribed!\n\n` +
+        `📋 <b>Commands:</b>\n` +
+        `/score — live score\n` +
+        `/next — next KKR match\n` +
+        `/squad — KKR 2026 squad\n` +
+        `/predict — vote who wins\n` +
+        `/chant — random KKR chant\n` +
+        `/results — last match result\n` +
+        `/points — IPL points table\n` +
+        `/remind — reminder 1hr before match\n` +
+        `/stats — KKR 2026 stats\n` +
+        `/status — bot subscriber count\n` +
+        `/stop — unsubscribe\n\n` +
+        `<i>Korbo Lorbo Jeetbo Re! 💜🏏</i>`
       );
     } else {
-      await sendToChat(chatId, `✅ Already subscribed! Send /stop to unsubscribe.`);
+      await sendToChat(chatId, `✅ Already subscribed!\n\nSend /stop to unsubscribe.`);
     }
   }
 
-  if (text === '/stop' || text.startsWith('/stop@')) {
+  // /stop
+  else if (text === '/stop') {
     removeSubscriber(chatId);
-    await sendToChat(chatId, `👋 Unsubscribed from KKR alerts. Send /start to subscribe again.`);
+    await sendToChat(chatId, `👋 Unsubscribed! Send /start to subscribe again.`);
   }
 
-  if (text === '/status' || text.startsWith('/status@')) {
+  // /status
+  else if (text === '/status') {
     const subs = loadSubscribers();
-    await sendToChat(chatId, `📊 <b>KKR Alert Bot</b>\n\nSubscribers: <b>${subs.length}</b>\nBot is active and monitoring! 🏏`);
+    await sendToChat(chatId, `📊 <b>KKR Alert Bot</b>\n\nTotal subscribers: <b>${subs.length}</b>\n✅ Bot is active and monitoring KKR matches! 🏏`);
+  }
+
+  // /score
+  else if (text === '/score') {
+    if (lastScore && lastScoreTime) {
+      await sendToChat(chatId, `📊 <b>Last Score Update</b>\n\n${lastScore}\n\n🕐 Updated: ${lastScoreTime}`);
+    } else {
+      const next = getNextMatch();
+      const msg  = next
+        ? `No live KKR match right now!\n\n📅 Next match: KKR vs ${next.opponent}\n⏰ ${next.date} | 7:30 PM IST`
+        : `No live KKR match right now!`;
+      await sendToChat(chatId, msg);
+    }
+  }
+
+  // /next
+  else if (text === '/next') {
+    const next = getNextMatch();
+    if (next) {
+      const days = daysUntil(next.date);
+      const when = days === 0 ? 'Today! 🔥' : days === 1 ? 'Tomorrow! 🔥' : `${days} days to go!`;
+      await sendToChat(chatId,
+        `📅 <b>Next KKR Match</b>\n\n` +
+        `⚔️ KKR vs ${next.opponent}\n` +
+        `🏟 ${next.venue}\n` +
+        `📅 ${next.date}\n` +
+        `⏰ ${next.type === 'evening' ? '7:30 PM IST' : '3:30 PM IST'}\n\n` +
+        `${when} 💜`
+      );
+    } else {
+      await sendToChat(chatId, `No upcoming KKR matches scheduled yet. Check back soon! 🏏`);
+    }
+  }
+
+  // /squad
+  else if (text === '/squad') {
+    await sendToChat(chatId,
+      `👥 <b>KKR IPL 2026 Squad</b>\n\n` +
+      `🏏 <b>Batting</b>\n${KKR_SQUAD.batting.join(', ')}\n\n` +
+      `🎳 <b>Bowling</b>\n${KKR_SQUAD.bowling.join(', ')}\n\n` +
+      `⚡ <b>All-rounders</b>\n${KKR_SQUAD.allrounder.join(', ')}\n\n` +
+      `🧤 <b>Wicketkeepers</b>\n${KKR_SQUAD.keeper.join(', ')}\n\n` +
+      `<i>Korbo Lorbo Jeetbo Re! 💜🏏</i>`
+    );
+  }
+
+  // /predict
+  else if (text === '/predict') {
+    const today = getTodayMatch();
+    const next  = getNextMatch();
+    const match = today || next;
+    if (match) {
+      await sendPoll(chatId,
+        `🗳 Who will win — KKR vs ${match.opponent}?`,
+        [`💜 Kolkata Knight Riders`, `${match.opponent}`]
+      );
+    } else {
+      await sendToChat(chatId, `No upcoming match found to predict! Check back closer to match day. 🏏`);
+    }
+  }
+
+  // /chant
+  else if (text === '/chant') {
+    const chant = CHANTS[Math.floor(Math.random() * CHANTS.length)];
+    await sendToChat(chatId, chant);
+  }
+
+  // /results
+  else if (text === '/results') {
+    await sendToChat(chatId,
+      `📊 <b>Last Match Result</b>\n\n` +
+      `IPL 2026 hasn't started yet!\n\n` +
+      `KKR's first match is on <b>March 29</b> vs Mumbai Indians.\n\n` +
+      `Results will appear here after each match! 🏏💜`
+    );
+  }
+
+  // /points
+  else if (text === '/points') {
+    await sendToChat(chatId,
+      `🏆 <b>IPL 2026 Points Table</b>\n\n` +
+      `IPL 2026 hasn't started yet!\n\n` +
+      `Points table will be updated here after matches begin on <b>March 28</b>! 🏏`
+    );
+  }
+
+  // /remind
+  else if (text === '/remind') {
+    const next = getNextMatch();
+    if (next) {
+      const set = scheduleReminder(chatId, next);
+      if (set) {
+        await sendToChat(chatId,
+          `⏰ <b>Reminder Set!</b>\n\nI'll ping you <b>1 hour before</b> KKR vs ${next.opponent} on ${next.date}!\n\n<i>Don't miss it! 💜🏏</i>`
+        );
+      } else {
+        await sendToChat(chatId, `⚠️ Match time has already passed! Check /next for upcoming matches.`);
+      }
+    } else {
+      await sendToChat(chatId, `No upcoming match to set a reminder for! Check back soon. 🏏`);
+    }
+  }
+
+  // /stats
+  else if (text === '/stats') {
+    await sendToChat(chatId,
+      `📈 <b>KKR IPL 2026 Stats</b>\n\n` +
+      `IPL 2026 hasn't started yet!\n\n` +
+      `Stats will be updated here after matches begin! 🏏💜\n\n` +
+      `First match: <b>March 29 vs MI</b>`
+    );
   }
 
   res.sendStatus(200);
@@ -143,9 +331,6 @@ function isKKRMatch(match) {
   return name.includes('kolkata') || name.includes('kkr') ||
          teams.some(t => t.includes('kolkata') || t.includes('kkr'));
 }
-
-const sentAlerts   = new Set();
-const inningsState = {};
 
 async function checkKKRMatches() {
   console.log(`🔍  Polling cricket API... [${new Date().toLocaleTimeString()}]`);
@@ -194,12 +379,14 @@ async function checkKKRMatches() {
     const isLive = status.includes('live') || status.includes('progress');
     if (isLive && !sentAlerts.has(`${matchId}-started`)) {
       sentAlerts.add(`${matchId}-started`);
-      await broadcast(`🚨 <b>MATCH LIVE — ${matchName}</b>\n\nKKR are playing RIGHT NOW!\n📍 ${venue}\n\n<i>Korbo Lorbo Jeetbo Re! 🏏💜</i>`);
+      await broadcast(`🚨 <b>MATCH LIVE — ${matchName}</b>\n\nKKR are playing RIGHT NOW!\n📍 ${venue}\n\n<i>Korbo Lorbo Jeetbo Re! 💜🏏</i>`);
     }
 
-    // 4. Live score every poll
+    // 4. Live score — store + broadcast
     if (isLive && score.length) {
       const scoreLines = score.map(s => `🏏 <b>${s.inning}</b>\n${s.r}/${s.w} (${s.o} overs)`).join('\n\n');
+      lastScore     = `${matchName}\n\n${scoreLines}`;
+      lastScoreTime = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' }) + ' IST';
       await broadcast(`📊 <b>LIVE SCORE — ${matchName}</b>\n\n${scoreLines}\n\n📍 ${venue}`);
     }
 
@@ -221,19 +408,7 @@ async function checkKKRMatches() {
 }
 
 // ─── Smart polling ────────────────────────────────────────────────────────────
-const KKR_MATCH_DATES = [
-  { date: '2026-03-29', type: 'evening'   },
-  { date: '2026-04-02', type: 'evening'   },
-  { date: '2026-04-06', type: 'evening'   },
-  { date: '2026-04-09', type: 'evening'   },
-];
-
 function getISTHour() { return (new Date().getUTCHours() + 5.5) % 24; }
-
-function getTodayMatch() {
-  const today = new Date().toISOString().slice(0, 10);
-  return KKR_MATCH_DATES.find(m => m.date === today) || null;
-}
 
 function isActivePollingWindow(matchType) {
   const hour = getISTHour();
@@ -258,8 +433,7 @@ function scheduleNextPoll() {
 
 // ─── Routes ───────────────────────────────────────────────────────────────────
 app.get('/status', (req, res) => {
-  const subs = loadSubscribers();
-  res.json({ ok: true, message: 'KKR Alert Bot running 🏏', subscribers: subs.length });
+  res.json({ ok: true, message: 'KKR Alert Bot running 🏏', subscribers: loadSubscribers().length });
 });
 
 // ─── Start ────────────────────────────────────────────────────────────────────
@@ -269,6 +443,6 @@ app.listen(PORT, async () => {
   const railwayUrl = process.env.RAILWAY_PUBLIC_DOMAIN
     ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : null;
   if (railwayUrl) await setWebhook(railwayUrl);
-  else console.log('⚠️  RAILWAY_PUBLIC_DOMAIN not set — add it to Railway variables.');
+  else console.log('⚠️  RAILWAY_PUBLIC_DOMAIN not set.');
   checkKKRMatches().then(scheduleNextPoll);
 });
