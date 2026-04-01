@@ -19,10 +19,20 @@ if (!BOT_TOKEN || !CRICKET_API_KEY) {
 
 // ─── KKR Data ─────────────────────────────────────────────────────────────────
 const KKR_MATCH_DATES = [
-  { date: '2026-03-29', type: 'evening',   opponent: 'Mumbai Indians',       venue: 'Wankhede Stadium, Mumbai' },
-  { date: '2026-04-02', type: 'evening',   opponent: 'Sunrisers Hyderabad',  venue: 'Eden Gardens, Kolkata' },
-  { date: '2026-04-06', type: 'evening',   opponent: 'Punjab Kings',         venue: 'Eden Gardens, Kolkata' },
-  { date: '2026-04-09', type: 'evening',   opponent: 'Lucknow Super Giants', venue: 'Eden Gardens, Kolkata' },
+  { date: '2026-03-29', type: 'evening',   opponent: 'Mumbai Indians',             venue: 'Wankhede Stadium, Mumbai' },
+  { date: '2026-04-02', type: 'evening',   opponent: 'Sunrisers Hyderabad',        venue: 'Eden Gardens, Kolkata' },
+  { date: '2026-04-06', type: 'evening',   opponent: 'Punjab Kings',               venue: 'Eden Gardens, Kolkata' },
+  { date: '2026-04-09', type: 'evening',   opponent: 'Lucknow Super Giants',       venue: 'Eden Gardens, Kolkata' },
+  { date: '2026-04-14', type: 'evening',   opponent: 'Chennai Super Kings',        venue: 'MA Chidambaram Stadium, Chennai' },
+  { date: '2026-04-17', type: 'evening',   opponent: 'Gujarat Titans',             venue: 'Narendra Modi Stadium, Ahmedabad' },
+  { date: '2026-04-19', type: 'afternoon', opponent: 'Rajasthan Royals',           venue: 'Eden Gardens, Kolkata' },
+  { date: '2026-04-26', type: 'evening',   opponent: 'Lucknow Super Giants',       venue: 'BRSABV Ekana Stadium, Lucknow' },
+  { date: '2026-05-03', type: 'afternoon', opponent: 'Sunrisers Hyderabad',        venue: 'Rajiv Gandhi Intl Stadium, Hyderabad' },
+  { date: '2026-05-08', type: 'evening',   opponent: 'Delhi Capitals',             venue: 'Arun Jaitley Stadium, Delhi' },
+  { date: '2026-05-13', type: 'evening',   opponent: 'Royal Challengers Bengaluru',venue: 'Shaheed Veer Narayan Singh Stadium, Raipur' },
+  { date: '2026-05-16', type: 'evening',   opponent: 'Gujarat Titans',             venue: 'Eden Gardens, Kolkata' },
+  { date: '2026-05-20', type: 'evening',   opponent: 'Mumbai Indians',             venue: 'Eden Gardens, Kolkata' },
+  { date: '2026-05-24', type: 'evening',   opponent: 'Delhi Capitals',             venue: 'Eden Gardens, Kolkata' },
 ];
 
 const KKR_SQUAD = {
@@ -431,9 +441,22 @@ function scheduleNextPoll() {
   setTimeout(async () => { await checkKKRMatches(); scheduleNextPoll(); }, interval);
 }
 
-// ─── Routes ───────────────────────────────────────────────────────────────────
-app.get('/status', (req, res) => {
-  res.json({ ok: true, message: 'KKR Alert Bot running 🏏', subscribers: loadSubscribers().length });
+// ─── Admin broadcast ──────────────────────────────────────────────────────────
+app.post('/admin/broadcast', async (req, res) => {
+  const { text, password } = req.body;
+  const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'kkr2026admin';
+  if (password !== ADMIN_PASSWORD) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+  if (!text) return res.status(400).json({ ok: false, error: 'No message' });
+  const subs   = loadSubscribers();
+  const owner  = CHAT_ID ? [{ chatId: CHAT_ID }] : [];
+  const unique = [...new Map([...owner, ...subs].map(s => [s.chatId, s])).values()];
+  let count = 0;
+  for (const sub of unique) {
+    const ok = await sendToChat(sub.chatId, text);
+    if (ok) count++;
+  }
+  console.log(`📢  Admin broadcast sent to ${count} subscriber(s)`);
+  res.json({ ok: true, count });
 });
 
 // ─── Start ────────────────────────────────────────────────────────────────────
