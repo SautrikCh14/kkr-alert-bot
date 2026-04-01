@@ -189,6 +189,35 @@
     </div>
   </div>
 
+  <!-- Update Match Data -->
+  <div class="section-label">update match data</div>
+  <div class="msg-card" style="margin-bottom:10px;">
+    <div style="font-size:12px; color:var(--muted); margin-bottom:8px;">Last match result (/results)</div>
+    <textarea id="resultsBox" style="height:80px;" placeholder="e.g. KKR vs SRH — April 2, 2026&#10;KKR won by 5 wickets&#10;📍 Eden Gardens, Kolkata"></textarea>
+    <div class="msg-footer">
+      <span></span>
+      <button class="send-btn" onclick="updateData('results')">Save</button>
+    </div>
+  </div>
+
+  <div class="msg-card" style="margin-bottom:10px;">
+    <div style="font-size:12px; color:var(--muted); margin-bottom:8px;">Points table (/points)</div>
+    <textarea id="pointsBox" style="height:140px;" placeholder="1. RR  — 2 pts (+4.171)&#10;2. RCB — 2 pts (+2.907)&#10;...&#10;7. 💜 KKR — 2 pts (+0.500)"></textarea>
+    <div class="msg-footer">
+      <span></span>
+      <button class="send-btn" onclick="updateData('points')">Save</button>
+    </div>
+  </div>
+
+  <div class="msg-card" style="margin-bottom:10px;">
+    <div style="font-size:12px; color:var(--muted); margin-bottom:8px;">KKR stats (/stats)</div>
+    <textarea id="statsBox" style="height:100px;" placeholder="Matches: 2 | Won: 1 | Lost: 1&#10;Top scorer: Rinku Singh&#10;Top wicket taker: Varun Chakravarthy"></textarea>
+    <div class="msg-footer">
+      <span></span>
+      <button class="send-btn" onclick="updateData('stats')">Save</button>
+    </div>
+  </div>
+
   <!-- Log -->
   <div class="section-label">activity log</div>
   <div class="log-box" id="logBox">
@@ -328,8 +357,45 @@
     setTimeout(() => t.style.display = 'none', 3000);
   }
 
-  // Init
-  document.getElementById('adminWrap').style.display = 'none';
+  async function updateData(type) {
+    const url  = getServerUrl();
+    const text = document.getElementById(`${type}Box`).value.trim();
+    if (!text) return;
+    addLog(`Saving ${type} data...`);
+    try {
+      const res  = await fetch(`${url}/admin/update`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type, text, password: ADMIN_PASSWORD }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        addLog(`${type} updated successfully!`, 'ok');
+        showToast(`${type} updated!`);
+      } else {
+        addLog(`Update failed: ${data.error}`, 'err');
+        showToast('Update failed!', true);
+      }
+    } catch {
+      addLog('Could not reach server', 'err');
+      showToast('Could not reach server', true);
+    }
+  }
+
+  async function loadSavedData() {
+    const url = getServerUrl();
+    if (!url) return;
+    try {
+      const res  = await fetch(`${url}/admin/data?password=${ADMIN_PASSWORD}`);
+      const data = await res.json();
+      if (data.ok) {
+        if (data.results) document.getElementById('resultsBox').value = data.results;
+        if (data.points)  document.getElementById('pointsBox').value  = data.points;
+        if (data.stats)   document.getElementById('statsBox').value   = data.stats;
+        addLog('Saved data loaded', 'ok');
+      }
+    } catch {}
+  }
 </script>
 </body>
 </html>

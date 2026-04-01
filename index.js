@@ -267,21 +267,14 @@ app.post('/webhook', async (req, res) => {
 
   // /results
   else if (text === '/results') {
-    await sendToChat(chatId,
-      `📊 <b>Last Match Result</b>\n\n` +
-      `IPL 2026 hasn't started yet!\n\n` +
-      `KKR's first match is on <b>March 29</b> vs Mumbai Indians.\n\n` +
-      `Results will appear here after each match! 🏏💜`
-    );
+    const data = loadMatchData();
+    await sendToChat(chatId, `📊 <b>Last Match Result</b>\n\n${data.results || 'No results yet! Check back after the next match. 🏏'}`);
   }
 
   // /points
   else if (text === '/points') {
-    await sendToChat(chatId,
-      `🏆 <b>IPL 2026 Points Table</b>\n\n` +
-      `IPL 2026 hasn't started yet!\n\n` +
-      `Points table will be updated here after matches begin on <b>March 28</b>! 🏏`
-    );
+    const data = loadMatchData();
+    await sendToChat(chatId, `🏆 <b>IPL 2026 Points Table</b>\n\n${data.points || 'Points table not updated yet! Check back soon. 🏏'}`);
   }
 
   // /remind
@@ -303,12 +296,8 @@ app.post('/webhook', async (req, res) => {
 
   // /stats
   else if (text === '/stats') {
-    await sendToChat(chatId,
-      `📈 <b>KKR IPL 2026 Stats</b>\n\n` +
-      `IPL 2026 hasn't started yet!\n\n` +
-      `Stats will be updated here after matches begin! 🏏💜\n\n` +
-      `First match: <b>March 29 vs MI</b>`
-    );
+    const data = loadMatchData();
+    await sendToChat(chatId, `📈 <b>KKR IPL 2026 Stats</b>\n\n${data.stats || 'Stats not updated yet! Check back soon. 🏏💜'}`);
   }
 
   res.sendStatus(200);
@@ -440,6 +429,32 @@ function scheduleNextPoll() {
   console.log(`⏱️  Next poll in ${label}`);
   setTimeout(async () => { await checkKKRMatches(); scheduleNextPoll(); }, interval);
 }
+
+// ─── Match data storage ───────────────────────────────────────────────────────
+const DATA_FILE = path.join(__dirname, 'matchdata.json');
+function loadMatchData() {
+  try { if (fs.existsSync(DATA_FILE)) return JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')); } catch {}
+  return { results: '', points: '', stats: '' };
+}
+function saveMatchData(data) { fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2)); }
+
+app.post('/admin/update', (req, res) => {
+  const { type, text, password } = req.body;
+  const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'kkr2026admin';
+  if (password !== ADMIN_PASSWORD) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+  if (!['results', 'points', 'stats'].includes(type)) return res.status(400).json({ ok: false, error: 'Invalid type' });
+  const data = loadMatchData();
+  data[type] = text;
+  saveMatchData(data);
+  console.log(`✅  Match data updated: ${type}`);
+  res.json({ ok: true });
+});
+
+app.get('/admin/data', (req, res) => {
+  const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'kkr2026admin';
+  if (req.query.password !== ADMIN_PASSWORD) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+  res.json({ ok: true, ...loadMatchData() });
+});
 
 // ─── Routes ───────────────────────────────────────────────────────────────────
 app.get('/status', (req, res) => {
