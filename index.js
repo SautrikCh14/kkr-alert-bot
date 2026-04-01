@@ -441,6 +441,11 @@ function scheduleNextPoll() {
   setTimeout(async () => { await checkKKRMatches(); scheduleNextPoll(); }, interval);
 }
 
+// ─── Routes ───────────────────────────────────────────────────────────────────
+app.get('/status', (req, res) => {
+  res.json({ ok: true, message: 'KKR Alert Bot running 🏏', subscribers: loadSubscribers().length });
+});
+
 // ─── Admin broadcast ──────────────────────────────────────────────────────────
 app.post('/admin/broadcast', async (req, res) => {
   const { text, password } = req.body;
