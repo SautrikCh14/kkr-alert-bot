@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>KKR Bot Admin</title>
+<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #070510;
+    --surface: #100d20;
+    --surface2: #18143a;
+    --purple: #4C35D4;
+    --purple-light: #6B52F0;
+    --gold: #F5A800;
+    --text: #EDE8FF;
+    --muted: #6B5F9E;
+    --border: rgba(108,82,240,0.18);
+    --green: #30D07A;
+    --red: #FF4C4C;
+  }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'DM Sans', sans-serif;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  body::before {
+    content: '';
+    position: fixed; inset: 0;
+    background-image:
+      linear-gradient(rgba(76,53,212,0.04) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(76,53,212,0.04) 1px, transparent 1px);
+    background-size: 40px 40px;
+    pointer-events: none;
+  }
+
+  /* Login */
+  .login-wrap { position: relative; z-index: 1; width: 100%; max-width: 360px; padding: 1.5rem; }
+  .login-card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 2rem; }
+  .login-logo { font-family: 'Bebas Neue', sans-serif; font-size: 28px; letter-spacing: 2px; color: var(--gold); text-align: center; margin-bottom: 4px; }
+  .login-sub { font-size: 13px; color: var(--muted); text-align: center; margin-bottom: 1.5rem; }
+  .login-card input { width: 100%; background: var(--surface2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; color: var(--text); font-size: 14px; font-family: 'DM Sans', sans-serif; outline: none; margin-bottom: 10px; }
+  .login-card input:focus { border-color: var(--purple-light); }
+  .btn-full { width: 100%; padding: 11px; border-radius: 10px; border: none; background: var(--purple); color: white; font-size: 14px; font-weight: 500; cursor: pointer; font-family: 'DM Sans', sans-serif; transition: 0.15s; }
+  .btn-full:hover { background: var(--purple-light); }
+  .login-err { font-size: 12px; color: var(--red); margin-top: 8px; text-align: center; display: none; }
+
+  /* Admin panel */
+  .admin-wrap { display: none; position: relative; z-index: 1; width: 100%; max-width: 600px; padding: 1.5rem; }
+  .header { display: flex; align-items: center; gap: 12px; margin-bottom: 1.5rem; }
+  .kkr-logo { width: 48px; height: 48px; background: var(--gold); border-radius: 12px; display: flex; align-items: center; justify-content: center; font-family: 'Bebas Neue', sans-serif; font-size: 18px; color: var(--bg); }
+  .header-text h1 { font-family: 'Bebas Neue', sans-serif; font-size: 22px; letter-spacing: 2px; }
+  .header-text p { font-size: 12px; color: var(--muted); }
+  .logout-btn { margin-left: auto; font-size: 12px; color: var(--muted); background: transparent; border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; cursor: pointer; color: var(--muted); font-family: 'DM Sans', sans-serif; }
+  .logout-btn:hover { background: var(--surface2); color: var(--text); }
+
+  .stats-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 1.25rem; }
+  .stat-card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 1rem; }
+  .stat-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 4px; }
+  .stat-value { font-size: 24px; font-weight: 500; color: var(--text); }
+
+  .section-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.1em; margin-bottom: 8px; margin-top: 1.25rem; }
+
+  /* Quick buttons */
+  .quick-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 1.25rem; }
+  .quick-btn { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; font-size: 13px; color: var(--text); cursor: pointer; font-family: 'DM Sans', sans-serif; text-align: left; transition: 0.15s; }
+  .quick-btn:hover { background: var(--surface2); border-color: rgba(108,82,240,0.4); }
+  .quick-btn .qb-icon { font-size: 16px; margin-bottom: 4px; display: block; }
+  .quick-btn .qb-label { font-size: 12px; color: var(--muted); display: block; margin-top: 2px; }
+
+  /* Message box */
+  .msg-card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 1.25rem; }
+  .msg-card textarea { width: 100%; background: var(--surface2); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; color: var(--text); font-size: 14px; font-family: 'DM Sans', sans-serif; outline: none; resize: none; height: 120px; line-height: 1.6; }
+  .msg-card textarea:focus { border-color: var(--purple-light); }
+  .msg-card textarea::placeholder { color: var(--muted); }
+  .msg-footer { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; }
+  .char-count { font-size: 12px; color: var(--muted); }
+  .send-btn { padding: 10px 24px; border-radius: 10px; border: none; background: var(--purple); color: white; font-size: 14px; font-weight: 500; cursor: pointer; font-family: 'DM Sans', sans-serif; transition: 0.15s; }
+  .send-btn:hover:not(:disabled) { background: var(--purple-light); }
+  .send-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  /* Toast */
+  .toast { position: fixed; bottom: 24px; right: 20px; background: var(--surface2); border: 1px solid rgba(48,208,122,0.4); border-left: 3px solid var(--green); border-radius: 12px; padding: 12px 18px; font-size: 13px; color: var(--text); display: none; z-index: 999; }
+  .toast.error { border-color: rgba(255,76,76,0.4); border-left-color: var(--red); }
+
+  /* Log */
+  .log-box { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 1rem; max-height: 160px; overflow-y: auto; margin-top: 1.25rem; }
+  .log-line { font-size: 12px; color: var(--muted); padding: 3px 0; border-bottom: 1px solid rgba(255,255,255,0.03); }
+  .log-line .ts { color: var(--purple-light); margin-right: 8px; }
+  .log-line.ok .ts { color: var(--green); }
+  .log-line.err .ts { color: var(--red); }
+
+  .server-url-row { display: flex; gap: 8px; margin-bottom: 1rem; }
+  .server-url-row input { flex: 1; background: var(--surface2); border: 1px solid var(--border); border-radius: 10px; padding: 9px 13px; color: var(--text); font-size: 13px; font-family: 'DM Sans', sans-serif; outline: none; }
+  .server-url-row input:focus { border-color: var(--purple-light); }
+  .connect-btn { padding: 9px 18px; border-radius: 10px; border: none; background: var(--purple); color: white; font-size: 13px; font-weight: 500; cursor: pointer; font-family: 'DM Sans', sans-serif; }
+  .connect-btn:hover { background: var(--purple-light); }
+</style>
+</head>
+<body>
+
+<!-- Login -->
+<div class="login-wrap" id="loginWrap">
+  <div class="login-card">
+    <div class="login-logo">KKR BOT</div>
+    <div class="login-sub">Admin Panel — authorized access only</div>
+    <input type="password" id="passwordInput" placeholder="Enter admin password" />
+    <button class="btn-full" onclick="login()">Login</button>
+    <div class="login-err" id="loginErr">Wrong password. Try again.</div>
+  </div>
+</div>
+
+<!-- Admin Panel -->
+<div class="admin-wrap" id="adminWrap">
+  <div class="header">
+    <div class="kkr-logo">KKR</div>
+    <div class="header-text">
+      <h1>KKR Bot Admin</h1>
+      <p>Broadcast messages to all subscribers</p>
+    </div>
+    <button class="logout-btn" onclick="logout()">Logout</button>
+  </div>
+
+  <!-- Server URL -->
+  <div class="server-url-row">
+    <input type="text" id="serverUrl" placeholder="https://kkr-alert-bot-production.up.railway.app" />
+    <button class="connect-btn" onclick="checkStatus()">Connect</button>
+  </div>
+
+  <!-- Stats -->
+  <div class="stats-row">
+    <div class="stat-card">
+      <div class="stat-label">Subscribers</div>
+      <div class="stat-value" id="subCount">—</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Bot Status</div>
+      <div class="stat-value" id="botStatus" style="font-size:16px; margin-top:4px;">—</div>
+    </div>
+  </div>
+
+  <!-- Quick alerts -->
+  <div class="section-label">quick alerts</div>
+  <div class="quick-grid">
+    <button class="quick-btn" onclick="quickSend('toss')">
+      <span class="qb-icon">🪙</span>
+      Toss Alert
+      <span class="qb-label">Fill toss details below</span>
+    </button>
+    <button class="quick-btn" onclick="quickSend('lineup')">
+      <span class="qb-icon">📋</span>
+      Playing 11
+      <span class="qb-label">Fill lineup below</span>
+    </button>
+    <button class="quick-btn" onclick="quickSend('score')">
+      <span class="qb-icon">📊</span>
+      Live Score
+      <span class="qb-label">Fill score below</span>
+    </button>
+    <button class="quick-btn" onclick="quickSend('match')">
+      <span class="qb-icon">🚨</span>
+      Match Started
+      <span class="qb-label">Sends match live alert</span>
+    </button>
+    <button class="quick-btn" onclick="quickSend('innings')">
+      <span class="qb-icon">📋</span>
+      Innings Summary
+      <span class="qb-label">Fill summary below</span>
+    </button>
+    <button class="quick-btn" onclick="quickSend('result')">
+      <span class="qb-icon">🏆</span>
+      Match Result
+      <span class="qb-label">Fill result below</span>
+    </button>
+  </div>
+
+  <!-- Message -->
+  <div class="section-label">custom message</div>
+  <div class="msg-card">
+    <textarea id="msgBox" placeholder="Type your message here... e.g. 📊 KKR 142/3 after 16 overs — Rinku Singh on 45*" oninput="updateCount()"></textarea>
+    <div class="msg-footer">
+      <span class="char-count" id="charCount">0 characters</span>
+      <button class="send-btn" id="sendBtn" onclick="sendMessage()">Send to all</button>
+    </div>
+  </div>
+
+  <!-- Log -->
+  <div class="section-label">activity log</div>
+  <div class="log-box" id="logBox">
+    <div class="log-line"><span class="ts">—</span>Admin panel ready</div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+  // ── Config ────────────────────────────────────────────────────────────────
+  const ADMIN_PASSWORD = 'kkr2026admin'; // Change this to your own password!
+
+  const QUICK_TEMPLATES = {
+    toss:    '🪙 *TOSS ALERT*\n\n[WHO] won the toss and elected to [BAT/BOWL]!\n📍 [VENUE]',
+    lineup:  '📋 *KKR PLAYING 11*\n\n1. [PLAYER]\n2. [PLAYER]\n3. [PLAYER]\n4. [PLAYER]\n5. [PLAYER]\n6. [PLAYER]\n7. [PLAYER]\n8. [PLAYER]\n9. [PLAYER]\n10. [PLAYER]\n11. [PLAYER]\n\n📍 [VENUE]',
+    score:   '📊 *LIVE SCORE*\n\nKKR: [RUNS]/[WICKETS] ([OVERS] overs)\n\n[BATSMAN1]: [RUNS]*\n[BATSMAN2]: [RUNS]*\n\nRequired: [RUNS] from [BALLS] balls',
+    match:   '🚨 *MATCH LIVE — KKR vs [OPPONENT]*\n\nKKR are playing RIGHT NOW!\n📍 [VENUE]\n\nKorbo Lorbo Jeetbo Re! 💜🏏',
+    innings: '📋 *INNINGS SUMMARY*\n\n[TEAM] innings complete\nRuns: [RUNS]\nWickets: [WICKETS]\nOvers: [OVERS]\n\nTarget: [TARGET] runs',
+    result:  '🏆 *MATCH RESULT*\n\n[WINNER] won!\n\n[DETAILS]\n\nKorbo Lorbo Jeetbo Re! 💜🏏',
+  };
+
+  // ── Auth ──────────────────────────────────────────────────────────────────
+  function login() {
+    const pw = document.getElementById('passwordInput').value;
+    if (pw === ADMIN_PASSWORD) {
+      document.getElementById('loginWrap').style.display = 'none';
+      document.getElementById('adminWrap').style.display = 'block';
+      const saved = localStorage.getItem('kkr_server_url');
+      if (saved) document.getElementById('serverUrl').value = saved;
+      addLog('Logged in successfully', 'ok');
+    } else {
+      document.getElementById('loginErr').style.display = 'block';
+    }
+  }
+
+  document.getElementById('passwordInput').addEventListener('keydown', e => {
+    if (e.key === 'Enter') login();
+  });
+
+  function logout() {
+    document.getElementById('loginWrap').style.display = 'flex';
+    document.getElementById('adminWrap').style.display = 'none';
+    document.getElementById('passwordInput').value = '';
+  }
+
+  // ── Server ────────────────────────────────────────────────────────────────
+  function getServerUrl() {
+    const url = document.getElementById('serverUrl').value.trim().replace(/\/$/, '');
+    localStorage.setItem('kkr_server_url', url);
+    return url;
+  }
+
+  async function checkStatus() {
+    const url = getServerUrl();
+    addLog(`Connecting to ${url}...`);
+    try {
+      const res  = await fetch(`${url}/status`);
+      const data = await res.json();
+      if (data.ok) {
+        document.getElementById('subCount').textContent = data.subscribers ?? '—';
+        document.getElementById('botStatus').textContent = '✅ Online';
+        document.getElementById('botStatus').style.color = 'var(--green)';
+        addLog(`Connected! Subscribers: ${data.subscribers}`, 'ok');
+        showToast('Connected to bot server!');
+      }
+    } catch {
+      document.getElementById('botStatus').textContent = '❌ Offline';
+      document.getElementById('botStatus').style.color = 'var(--red)';
+      addLog('Could not connect to server', 'err');
+      showToast('Could not connect to server', true);
+    }
+  }
+
+  // ── Send ──────────────────────────────────────────────────────────────────
+  async function sendMessage() {
+    const url  = getServerUrl();
+    const text = document.getElementById('msgBox').value.trim();
+    if (!text) return;
+
+    const btn = document.getElementById('sendBtn');
+    btn.disabled = true;
+    btn.textContent = 'Sending...';
+    addLog(`Sending message to all subscribers...`);
+
+    try {
+      const res  = await fetch(`${url}/admin/broadcast`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, password: ADMIN_PASSWORD }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        addLog(`Message sent to ${data.count} subscriber(s)!`, 'ok');
+        showToast(`Sent to ${data.count} subscriber(s)!`);
+        document.getElementById('msgBox').value = '';
+        updateCount();
+      } else {
+        addLog(`Send failed: ${data.error}`, 'err');
+        showToast('Send failed!', true);
+      }
+    } catch {
+      addLog('Could not reach server', 'err');
+      showToast('Could not reach server', true);
+    }
+
+    btn.disabled = false;
+    btn.textContent = 'Send to all';
+  }
+
+  function quickSend(type) {
+    document.getElementById('msgBox').value = QUICK_TEMPLATES[type];
+    updateCount();
+    document.getElementById('msgBox').focus();
+  }
+
+  // ── Helpers ───────────────────────────────────────────────────────────────
+  function updateCount() {
+    const len = document.getElementById('msgBox').value.length;
+    document.getElementById('charCount').textContent = `${len} characters`;
+  }
+
+  function addLog(msg, type = '') {
+    const box  = document.getElementById('logBox');
+    const time = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const div  = document.createElement('div');
+    div.className = `log-line ${type}`;
+    div.innerHTML = `<span class="ts">${time}</span>${msg}`;
+    box.prepend(div);
+  }
+
+  function showToast(msg, isError = false) {
+    const t = document.getElementById('toast');
+    t.textContent = msg;
+    t.className   = `toast ${isError ? 'error' : ''}`;
+    t.style.display = 'block';
+    setTimeout(() => t.style.display = 'none', 3000);
+  }
+
+  // Init
+  document.getElementById('adminWrap').style.display = 'none';
+</script>
+</body>
+</html>

@@ -446,6 +446,10 @@ app.get('/status', (req, res) => {
   res.json({ ok: true, message: 'KKR Alert Bot running 🏏', subscribers: loadSubscribers().length });
 });
 
+app.get('/admin', (req, res) => {
+  res.sendFile(path.join(__dirname, 'kkr-admin-panel.html'));
+});
+
 // ─── Admin broadcast ──────────────────────────────────────────────────────────
 app.post('/admin/broadcast', async (req, res) => {
   const { text, password } = req.body;
