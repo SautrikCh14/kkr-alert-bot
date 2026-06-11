@@ -17,7 +17,7 @@ if (!BOT_TOKEN || !CRICKET_API_KEY) {
   process.exit(1);
 }
 
-// ─── KKR Data ─────────────────────────────────────────────────────────────────
+// ─── KKR Data ─
 const KKR_MATCH_DATES = [
   { date: '2026-03-29', type: 'evening',   opponent: 'Mumbai Indians',             venue: 'Wankhede Stadium, Mumbai' },
   { date: '2026-04-02', type: 'evening',   opponent: 'Sunrisers Hyderabad',        venue: 'Eden Gardens, Kolkata' },
